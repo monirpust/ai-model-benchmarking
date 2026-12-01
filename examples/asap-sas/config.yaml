@@ -1,0 +1,196 @@
+# GenBench replication: Jiang & Bosch (2024) "Short answer scoring with GPT-4" on ASAP-SAS.
+#
+# The bundled data/demo_items.jsonl is SYNTHETIC (2 invented questions) so this example runs
+# out of the box. For the real replication, download ASAP-SAS from Kaggle and run:
+#   node scripts/import_asap.js --train train.tsv --questions questions.json \
+#        --out examples/asap-sas/data/items.jsonl
+# then change inputs.dataset below to data/items.jsonl. See examples/asap-sas/README.md.
+
+benchmark:
+  id: asap-sas-replication
+  name: Short-answer grading (ASAP-SAS replication)
+  version: 1.1.0
+  decision: >-
+    Can an LLM propose short-answer marks close enough to a second human marker to be used
+    as a first pass by teachers, and does configuration search beat the published prompt?
+  audience: Teachers, exam committee, research paper reviewers
+  owner: MSIB Research Group
+
+task:
+  description: >-
+    Given an exam question, its scoring rubric, optionally some scored example answers, and a
+    student's short answer, assign an integer mark within the question's range following the
+    rubric, and give a short rationale that names the rubric points met or missed.
+
+inputs:
+  fields:
+    - { name: question, type: text, description: The exam question }
+    - { name: rubric, type: text, description: Official scoring rubric with key answer elements }
+    - { name: scored_examples, type: text, optional: true, description: Scored example answers (never from the test sample) }
+    - { name: student_answer, type: text, description: The response to mark }
+  dataset: data/demo_items.jsonl
+  strata: [question, score_level]
+  min_per_stratum: 2
+  split: { by: source, test_fraction: 1.0, seed: 42 }
+
+output:
+  instructions: Return only a JSON object with "score" (integer) and "rationale" (string).
+  schema:
+    type: object
+    required: [score]
+    properties:
+      score: { type: integer, minimum: 0, maximum: 3 }
+      rationale: { type: string }
+  item_range: { path: score, min_field: min, max_field: max }   # a 0-2 question must not get 3
+
+space:
+  factors:
+    model:
+      levels:
+        - { id: "mock:strong", supports: [text], tier: frontier, description: offline simulated strong grader }
+        - { id: "mock:medium", supports: [text], tier: mid, description: offline simulated mid grader }
+        - { id: "mock:weak", supports: [text], tier: small, description: offline simulated small grader }
+        - { id: "openai:gpt-4.1", supports: [text, image], tier: frontier, description: closest current GPT-4-class model to the paper }
+        - { id: "openai:gpt-4o-mini", supports: [text, image], tier: small }
+        - { id: "anthropic:claude-sonnet-4-5", supports: [text, image], tier: frontier }
+        - { id: "gemini:gemini-2.5-flash", supports: [text, image, audio], tier: small }
+        - { id: "compat:llama3.1", supports: [text], tier: small, description: local model via Ollama }
+    prompt:
+      levels:
+        - { id: base, description: question and answer only (paper Table 1 base) }
+        - { id: key_elements, description: adds the rubric key elements (paper Table 1) }
+        - { id: scored_examples, recommended: true, description: adds scored example answers, best prompt in the paper }
+        - { id: both, description: rubric key elements and scored examples (paper Table 1) }
+    output_order:
+      levels:
+        - { id: score_only, text: "Give only the score; set rationale to an empty string." }
+        - { id: score_then_rationale, text: "Give the score first, then a one-paragraph rationale.", description: paper base setting }
+        - { id: rationale_then_score, text: "First reason about each rubric point in the rationale, then give the score." }
+    temperature: { levels: [0, 0.3] }
+    rubric_in_prompt:
+      levels:
+        - { id: yes, text: "Follow the official scoring rubric strictly." }
+        - { id: no, text: "" }
+  pinned:                       # the paper's configuration is ALWAYS tested (claim C1)
+    - { model: "openai:gpt-4.1", prompt: scored_examples, output_order: score_then_rationale, temperature: 0, rubric_in_prompt: "yes" }
+    - { model: "mock:strong", prompt: scored_examples, output_order: score_then_rationale, temperature: 0, rubric_in_prompt: "yes" }
+  prefilter:
+    enabled: true
+    provider: mock
+    model: planner
+    target_size: 10
+    require_available_providers: true
+    guidance: Grading must follow the rubric. Keep the paper's scored-examples prompt and low temperature. Keep one cheap model.
+
+prompts:
+  system: You are an experienced examiner marking short answers fairly and consistently.
+  base: |
+    Mark the student's answer. {{factors.output_order}}
+    QUESTION: {{question}}
+    STUDENT ANSWER: {{student_answer}}
+    {{output_instructions}}
+  key_elements: |
+    Mark the student's answer using the scoring rubric. {{factors.rubric_in_prompt}} {{factors.output_order}}
+    QUESTION: {{question}}
+    SCORING RUBRIC: {{rubric}}
+    STUDENT ANSWER: {{student_answer}}
+    {{output_instructions}}
+  scored_examples: |
+    Mark the student's answer. Scored examples show how the official markers applied the scale.
+    {{factors.rubric_in_prompt}} {{factors.output_order}}
+    QUESTION: {{question}}
+    SCORED EXAMPLES:
+    {{scored_examples}}
+    STUDENT ANSWER: {{student_answer}}
+    {{output_instructions}}
+  both: |
+    Mark the student's answer using the rubric and the scored examples. {{factors.rubric_in_prompt}} {{factors.output_order}}
+    QUESTION: {{question}}
+    SCORING RUBRIC: {{rubric}}
+    SCORED EXAMPLES:
+    {{scored_examples}}
+    STUDENT ANSWER: {{student_answer}}
+    {{output_instructions}}
+
+run:
+  repeats: 3
+  seed: 42
+  max_concurrency: 6
+  retry_invalid: 1
+
+metrics:
+  - { id: valid, type: schema_valid, description: The reply was a usable mark within the question's range }
+  - { id: qwk, type: qwk, path: score, reference: score1, group_by: question, description: Agreement with the official mark, computed per question and averaged (the paper's headline measure) }
+  - { id: accuracy, type: within_tolerance, path: score, reference: score1, tolerance: 0, description: Share of marks exactly equal to the official mark }
+  - { id: within_one, type: within_tolerance, path: score, reference: score1, tolerance: 1, description: Share of marks at most one point away }
+  - { id: abs_error, type: numeric_error, path: score, reference: score1, description: Average distance from the official mark, relative to the question's range }
+  - { id: bias, type: bias, path: score, reference: score1, description: Average signed difference; positive means too generous, negative too harsh }
+
+rubric:
+  criteria:
+    - id: rubric_alignment
+      description: The rationale refers to the scoring rubric's points and says which were met or missed.
+      scale: [1, 5]
+      anchors:
+        1: Ignores the rubric.
+        3: Mentions rubric points loosely.
+        5: Names each rubric point the answer met or missed.
+    - id: correctness
+      description: The rationale is factually correct and consistent with the mark given.
+      scale: [1, 5]
+      anchors:
+        1: Contains subject errors or contradicts the mark.
+        3: Minor inaccuracies.
+        5: Fully correct and consistent with the mark.
+    - id: specificity
+      description: The rationale refers to this student's actual answer.
+      scale: [1, 5]
+      anchors:
+        1: Generic comment that fits any answer.
+        3: Refers to the topic only.
+        5: Quotes or paraphrases this student's answer.
+    - id: actionability
+      description: A student could act on the rationale to improve.
+      scale: [1, 5]
+      anchors:
+        1: No guidance.
+        3: Vague guidance such as "add detail".
+        5: A concrete next step tied to a missed point.
+
+judge:
+  enabled: true
+  provider: mock
+  model: judge
+  recheck_fraction: 0.2
+  include_reference: true
+
+human:
+  junior: { raters_per_item: 2, sample_fraction: 0.15, include_flagged: true, min_per_stratum: 1 }
+  senior: { adjudicate: disagreements, disagreement_threshold: 2 }
+  agreement_threshold: 0.6
+  show_reference: true
+
+calibration:
+  judge_human_threshold: 0.6
+  metric_human_threshold: 0.3
+  min_items: 8
+
+aggregation:
+  weights:
+    qwk: 0.5
+    accuracy: 0.15
+    within_one: 0.1
+    rubric_alignment: 0.1
+    correctness: 0.1
+    specificity: 0.025
+    actionability: 0.025
+  min_meaningful_gap: 0.05
+  bootstrap_iterations: 500
+  cluster_by: source          # resample whole questions
+  weight_perturbation: 0.1
+
+reference_results:            # published numbers shown next to ours in the report
+  label: Jiang & Bosch (2024), gpt-4-1106-preview, base + scored examples
+  metric: qwk
+  overall: 0.677
+  groups: { q1: 0.715, q2: 0.724, q3: 0.626, q4: 0.517, q5: 0.772, q6: 0.799, q7: 0.495, q8: 0.553, q9: 0.703, q10: 0.865 }

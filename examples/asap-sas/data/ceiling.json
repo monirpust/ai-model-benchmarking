@@ -1,0 +1,22 @@
+{
+  "seed": 42,
+  "perQuestion": 20,
+  "minPerLevel": 4,
+  "examplesPerLevel": 1,
+  "fixedIds": false,
+  "questions": {
+    "1": {
+      "humanHumanQwk": 0.8622047244094488,
+      "n": 20,
+      "sampled": 20,
+      "available": 140
+    },
+    "2": {
+      "humanHumanQwk": 0.9335548172757475,
+      "n": 20,
+      "sampled": 20,
+      "available": 140
+    }
+  },
+  "meanHumanHumanQwk": 0.8978797708425982
+}

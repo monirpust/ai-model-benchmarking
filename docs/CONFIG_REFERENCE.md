@@ -48,7 +48,8 @@ Special factors used by the runner: `model` (required), `prompt`, `temperature`,
 | `field_match` | `path`, `reference`, `case_sensitive` | share of values equal to / in reference | yes |
 | `numeric_error` | `path`, `reference`, `scale` | 1 − normalised absolute error | yes |
 | `within_tolerance` | `path`, `reference`, `tolerance` | 1 if abs error ≤ tolerance | yes |
-| `qwk` | `path`, `reference`, `scale` | quadratic weighted kappa vs reference (candidate level) | yes |
+| `qwk` | `path`, `reference`, `scale`, `group_by` | quadratic weighted kappa vs reference (candidate level); with `group_by` computed per group (each with its own range) and averaged | yes |
+| `bias` | `path`, `reference` | mean signed difference (output − reference); information only, never ranked | — |
 | `grounding` | `path`, `against: [fields]` | share of output tokens found in inputs | needs validation |
 | `distinct_ratio` | `path`, `threshold` (0.8) | 1 − near-duplicate share | needs validation |
 | `length` | `path`, `range` or `scale` | 1 if word count in range | needs validation |
@@ -64,3 +65,15 @@ Paths use dots and `[]` to map over arrays, for example `questions[].bloom_level
 ```
 
 `source` is the clustering unit for the dev/test split and the bootstrap.
+
+## New in 1.1
+
+| Key | Example | Meaning |
+| --- | --- | --- |
+| `output.item_range` | `{ path: score, min_field: min, max_field: max }` | Each item's allowed range for an output field, read from the item's `reference`. Out-of-range answers are retried once, then scored 0 |
+| `space.pinned` | `[ { model: "openai:gpt-4.1", prompt: scored_examples } ]` | Configurations always tested. Factors left out take the planner's first kept level. Skipped (with a log message) when `require_available_providers` is on and the provider has no key |
+| `metrics[].group_by` | `question` | Grouping key for `qwk`: an item's strata key, reference key, `source` or `id` |
+| `metrics[].description` | `Agreement with the official mark` | Plain-language description shown in the report document |
+| `reference_results` | `{ label, metric: qwk, overall: 0.677, groups: { q1: 0.715 } }` | Published numbers compared with ours in the report document |
+
+All of these can be set in the web builder without editing YAML.

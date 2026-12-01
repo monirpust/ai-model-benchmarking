@@ -154,3 +154,86 @@ test('web API: health, validate, prefilter', async () => {
     assert.strictEqual(bad.status, 400);
   } finally { srv.close(); }
 });
+
+// ---------------- v1.1: Paper 2 features, builder API, report document ----------------
+const ASAP = path.join(__dirname, '..', 'examples', 'asap-sas', 'config.yaml');
+const { candidateMetric } = require('../src/lanes/metrics');
+const { checkItemRange } = require('../src/pipeline/generate');
+const { parseTsv, sampleQuestion } = require('../scripts/import_asap');
+const { renderReportDocument } = require('../src/report/document');
+
+test('QWK per group uses each group\'s own range and averages groups', () => {
+  const cfg = { output: { item_range: { path: 'score', min_field: 'min', max_field: 'max' } } };
+  const items = {};
+  const recs = [];
+  const add = (id, g, ref, got, max) => { items[id] = { id, source: g, strata: { question: g }, reference: { s: ref, min: 0, max } }; recs.push({ itemId: id, ok: true, output: { score: got } }); };
+  [[0, 0], [1, 1], [2, 2], [3, 3], [1, 1]].forEach(([r, g], i) => add(`a${i}`, 'q1', r, g, 3)); // perfect on q1
+  [[0, 2], [2, 0], [1, 1], [0, 2], [2, 0]].forEach(([r, g], i) => add(`b${i}`, 'q2', r, g, 2)); // reversed on q2
+  const m = { id: 'qwk', type: 'qwk', path: 'score', reference: 's', group_by: 'question' };
+  const res = candidateMetric(m, recs, items, cfg);
+  assert.strictEqual(res.groups.q1.kappa, 1);
+  assert.ok(res.groups.q2.kappa < 0);
+  assert.ok(Math.abs(res.value - (res.groups.q1.kappa + res.groups.q2.kappa) / 2) < 1e-12);
+});
+
+test('per-item range rejects a mark above the item maximum', () => {
+  const cfg = { output: { item_range: { path: 'score', min_field: 'min', max_field: 'max' } } };
+  assert.ok(checkItemRange(cfg, { reference: { min: 0, max: 2 } }, { score: 3 }));
+  assert.strictEqual(checkItemRange(cfg, { reference: { min: 0, max: 2 } }, { score: 2 }), null);
+});
+
+test('ASAP importer parses TSV and reproduces Jiang & Bosch sampling (n, then >= k per level)', () => {
+  const rows = parseTsv(fs.readFileSync(path.join(__dirname, 'fixtures', 'asap_synthetic.tsv'), 'utf8')).filter((r) => r.set === '1');
+  const s = sampleQuestion(rows, { n: 20, minPerLevel: 6, seed: 'x' });
+  assert.ok(s.length >= 20);
+  for (const lv of [0, 1, 2, 3]) assert.ok(s.filter((r) => r.score1 === lv).length >= 6, `level ${lv}`);
+  assert.deepStrictEqual(sampleQuestion(rows, { n: 20, minPerLevel: 6, seed: 'x' }).map((r) => r.id), s.map((r) => r.id), 'deterministic');
+});
+
+test('ASAP example: pinned baseline is tested, grouped QWK and bias reported, report document renders', async () => {
+  const cfg = loadConfigFile(ASAP);
+  assert.ok(validateConfig(cfg).ok);
+  cfg.aggregation.bootstrap_iterations = 100;
+  const { runId, promise } = runner.startRun({ config: cfg, baseDir: cfg._baseDir, simulateHumans: true });
+  await promise;
+  const pf = store.read(runId, 'prefilter.json');
+  assert.ok(pf.pinned.length >= 1, 'mock baseline pinned');
+  assert.ok(pf.candidates.some((c) => pf.pinned.includes(c.id)));
+  assert.ok(!pf.candidates.some((c) => String(c.choice.model.id).startsWith('openai:')), 'pinned model without API key is skipped');
+  const report = store.read(runId, 'report.json');
+  const top = report.aggregation.leaderboard[0];
+  assert.ok(top.groupDetails.qwk.q1 && top.groupDetails.qwk.q2);
+  assert.ok('bias' in top.diagnostics);
+  assert.strictEqual(report.calibration.metricStatus.bias.diagnostic, true);
+  assert.ok(!report.aggregation.components.some((c) => c.id === 'bias'), 'bias never enters the ranking');
+  const html = runner.reportDocument(runId);
+  for (const s of ['<svg', 'Which option is best?', 'Comparison with the published study', 'Can we trust the scores?', 'Too generous or too harsh?']) assert.ok(html.includes(s), s);
+});
+
+test('invalid pinned level is caught by validation', () => {
+  const cfg = loadConfigFile(ASAP);
+  cfg.space.pinned = [{ prompt: 'does_not_exist' }];
+  const v = validateConfig(cfg);
+  assert.ok(!v.ok && v.errors.some((e) => e.includes('pinned')));
+});
+
+test('builder API: YAML <-> JSON round trip, JSON config with inline items validates, example preview', async () => {
+  const app = require('../server/server');
+  const srv = app.listen(0);
+  const base = `http://localhost:${srv.address().port}`;
+  const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+  try {
+    const text = fs.readFileSync(ASAP, 'utf8');
+    const { config } = await post('/api/config/parse', { configText: text });
+    assert.strictEqual(config.benchmark.id, 'asap-sas-replication');
+    const { yaml } = await post('/api/config/yaml', { config });
+    const again = await post('/api/config/parse', { configText: yaml });
+    assert.deepStrictEqual(again.config.metrics, config.metrics);
+    const items = fs.readFileSync(path.join(__dirname, '..', 'examples', 'asap-sas', 'data', 'demo_items.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const v = await post('/api/config/validate', { config, items });
+    assert.ok(v.ok, JSON.stringify(v.errors));
+    const prev = await fetch(`${base}/api/examples/asap-sas/items`).then((r) => r.json());
+    assert.strictEqual(prev.count, items.length);
+    assert.ok(prev.referenceKeys.includes('score1'));
+  } finally { srv.close(); }
+});

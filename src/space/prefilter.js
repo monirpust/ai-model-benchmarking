@@ -3,7 +3,7 @@
 // An agent reads the task description + factor list and prunes millions of
 // combinations down to a small relevant candidate set BEFORE any test runs.
 // Every decision is returned with a rationale so the pruning is auditable.
-const { describeSpace, restrictDims, sampleCandidates, candidateId, levelId, formatBig, violates } = require('./space');
+const { describeSpace, restrictDims, sampleCandidates, candidateId, candidateKey, levelId, formatBig, violates } = require('./space');
 const { generate, providerStatus, parseModelId } = require('../providers');
 const { extractJson } = require('../util/core');
 
@@ -88,6 +88,27 @@ function heuristicPlan(cfg, dims, target) {
   return { keep, constraints: [], rationale, summary: 'Heuristic plan: keyword relevance to the task description, modality compatibility, and greedy reduction of the largest factors until the space is near the target size.' };
 }
 
+/**
+ * Pinned candidates (space.pinned): configurations the researcher always wants tested, e.g. a
+ * published baseline. Each entry names a level id per factor; factors left out take the first
+ * level kept by the pre-filter. Unknown level ids raise an error so typos are caught early.
+ */
+function resolvePinned(cfg, dims, restricted) {
+  return (cfg.space.pinned || []).map((p, i) => {
+    const choice = {};
+    for (const d of dims) {
+      if (p[d.name] !== undefined) {
+        const lv = d.levels.find((l) => levelId(l) === String(p[d.name]));
+        if (lv === undefined) throw new Error(`space.pinned[${i}].${d.name}: level "${p[d.name]}" is not one of: ${d.levels.map(levelId).join(', ')}`);
+        choice[d.name] = lv;
+      } else {
+        choice[d.name] = restricted.find((r) => r.name === d.name).levels[0];
+      }
+    }
+    return choice;
+  });
+}
+
 /** Diversity-preserving final selection: round-robin across kept models so every model is tested. */
 function selectFinal(dims, target, constraints, seed) {
   const modelDim = dims.find((d) => d.name === 'model');
@@ -141,7 +162,24 @@ async function prefilter(cfg, { target, onLog = () => {} } = {}) {
   const restricted = restrictDims(dims, plan.keep || {});
   const restrictedSize = restricted.reduce((a, d) => a * BigInt(d.count), 1n);
   const constraints = [...userConstraints, ...(plan.constraints || [])];
-  const finals = selectFinal(restricted, goal, constraints, cfg.run.seed || 42).filter((c) => !violates(c, constraints));
+  const status = providerStatus();
+  const pinned = resolvePinned(cfg, dims, restricted).filter((c) => {
+    const prov = parseModelId(levelId(c.model)).provider;
+    if (pf.require_available_providers && !status[prov]) { onLog(`Pinned candidate with ${levelId(c.model)} skipped: no API key configured for ${prov}.`); return false; }
+    return true;
+  });
+  const sampled = selectFinal(restricted, goal, constraints, cfg.run.seed || 42).filter((c) => !violates(c, constraints));
+  const seen = new Set();
+  const finals = [];
+  for (const c of [...pinned, ...sampled]) {
+    const k = candidateKey(c);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    finals.push(c);
+    if (finals.length >= Math.max(goal, pinned.length)) break;
+  }
+  result.pinned = pinned.map((choice) => candidateId(choice));
+  if (pinned.length) onLog(`Pinned ${pinned.length} baseline candidate(s); they are always tested.`);
   result.prunedSize = restrictedSize.toString();
   result.keep = Object.fromEntries(restricted.map((d) => [d.name, d.levels.map(levelId)]));
   result.constraints = constraints;
@@ -154,4 +192,4 @@ async function prefilter(cfg, { target, onLog = () => {} } = {}) {
   return result;
 }
 
-module.exports = { prefilter, heuristicPlan, buildPrompt, selectFinal };
+module.exports = { prefilter, heuristicPlan, buildPrompt, selectFinal, resolvePinned };

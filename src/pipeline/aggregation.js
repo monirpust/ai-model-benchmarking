@@ -64,12 +64,12 @@ function itemScores(cfg, comps, { records, metrics, judgements, humanStatus }) {
 }
 
 /** Overall score for a set of items (with repetition allowed, for bootstrap) for one candidate. */
-function overallFor(comps, itemsMap, itemIds, candRecords, itemsById, weights) {
+function overallFor(comps, itemsMap, itemIds, candRecords, itemsById, weights, cfg) {
   const parts = {};
   for (const c of comps) {
     if (c.kind === 'metric' && isCandidateLevel(c.def)) {
       const recs = itemIds.flatMap((id) => candRecords.filter((r) => r.itemId === id));
-      parts[c.id] = candidateMetric(c.def, recs, itemsById)?.score ?? 0;
+      parts[c.id] = candidateMetric(c.def, recs, itemsById, cfg)?.score ?? 0;
       continue;
     }
     const vals = itemIds.map((id) => itemsMap.get(id)?.comp[c.id]).filter(Number.isFinite);
@@ -98,15 +98,15 @@ function aggregate(cfg, data) {
   const rows = candidates.map((cand) => {
     const map = scores.get(cand.id) || new Map();
     const candRecords = records.filter((r) => r.candidateId === cand.id);
-    const point = overallFor(comps, map, allIds, candRecords, itemsById);
-    const boots = resamples.map((rs) => overallFor(comps, map, rs.flatMap((k) => clusters.get(k)), candRecords, itemsById).overall).sort((a, b) => a - b);
+    const point = overallFor(comps, map, allIds, candRecords, itemsById, undefined, cfg);
+    const boots = resamples.map((rs) => overallFor(comps, map, rs.flatMap((k) => clusters.get(k)), candRecords, itemsById, undefined, cfg).overall).sort((a, b) => a - b);
     // run-to-run variability: overall per repeat
     const perRepeat = [];
     for (let r = 0; r < cfg.run.repeats; r++) {
       const sub = candRecords.filter((x) => x.repeat === r);
       if (!sub.length) continue;
       const subScores = itemScores(cfg, comps, { ...data, records: sub }).get(cand.id) || new Map();
-      perRepeat.push(overallFor(comps, subScores, allIds, sub, itemsById).overall);
+      perRepeat.push(overallFor(comps, subScores, allIds, sub, itemsById, undefined, cfg).overall);
     }
     const failures = candRecords.filter((r) => !r.ok).length;
     const cost = candRecords.reduce((a, r) => a + (r.provenance.costUsd || 0), 0);
@@ -117,10 +117,24 @@ function aggregate(cfg, data) {
       const vals = [...new Set(items.map((i) => String(i.strata[sk] ?? '')))];
       for (const v of vals) {
         const ids = items.filter((i) => String(i.strata[sk] ?? '') === v).map((i) => i.id);
-        strata[sk][v] = overallFor(comps, map, ids, candRecords, itemsById).overall;
+        strata[sk][v] = overallFor(comps, map, ids, candRecords, itemsById, undefined, cfg).overall;
       }
     }
+    // diagnostics: mean raw value of every item-level metric (e.g. bias, absolute error) and per-group details
+    const diagnostics = {};
+    for (const m of cfg.metrics) {
+      if (isCandidateLevel(m)) continue;
+      const vals = candRecords.map((r) => data.metrics[r.recordId]?.[m.id]?.value).filter(Number.isFinite);
+      if (vals.length) diagnostics[m.id] = mean(vals);
+    }
+    const groupDetails = {};
+    for (const m of cfg.metrics) {
+      if (!isCandidateLevel(m) || !m.group_by) continue;
+      const res = candidateMetric(m, candRecords, itemsById, cfg);
+      if (res?.groups) groupDetails[m.id] = res.groups;
+    }
     return {
+      diagnostics, groupDetails,
       candidateId: cand.id, blind: data.codes[cand.id], choice: cand.choice,
       overall: point.overall, ci: [quantile(boots, A.alpha / 2), quantile(boots, 1 - A.alpha / 2)],
       components: point.parts, runStd: perRepeat.length > 1 ? std(perRepeat) : 0,
@@ -135,11 +149,11 @@ function aggregate(cfg, data) {
   const leader = rows[0];
   const leaderMap = scores.get(leader?.candidateId) || new Map();
   const leaderRecs = records.filter((r) => r.candidateId === leader?.candidateId);
-  const leaderPer = resamples.map((rs) => overallFor(comps, leaderMap, rs.flatMap((k) => clusters.get(k)), leaderRecs, itemsById).overall);
+  const leaderPer = resamples.map((rs) => overallFor(comps, leaderMap, rs.flatMap((k) => clusters.get(k)), leaderRecs, itemsById, undefined, cfg).overall);
   const tests = rows.slice(1).map((r) => {
     const map = scores.get(r.candidateId) || new Map();
     const recs = records.filter((x) => x.candidateId === r.candidateId);
-    const other = resamples.map((rs) => overallFor(comps, map, rs.flatMap((k) => clusters.get(k)), recs, itemsById).overall);
+    const other = resamples.map((rs) => overallFor(comps, map, rs.flatMap((k) => clusters.get(k)), recs, itemsById, undefined, cfg).overall);
     const d = leaderPer.map((x, i) => x - other[i]).sort((a, b) => a - b);
     const below = d.filter((x) => x <= 0).length / d.length;
     return { candidateId: r.candidateId, diff: leader.overall - r.overall, ci: [quantile(d, A.alpha / 2), quantile(d, 1 - A.alpha / 2)], p: Math.min(1, 2 * Math.min(below, 1 - below)) };
@@ -174,7 +188,7 @@ function aggregate(cfg, data) {
       const ranked = rows.map((r) => {
         const map = scores.get(r.candidateId) || new Map();
         const recs = records.filter((x) => x.candidateId === r.candidateId);
-        return { id: r.candidateId, v: overallFor(comps, map, allIds, recs, itemsById, w).overall };
+        return { id: r.candidateId, v: overallFor(comps, map, allIds, recs, itemsById, w, cfg).overall };
       }).sort((a, b) => b.v - a.v);
       if (ranked[0] && leader && ranked[0].id !== leader.candidateId) flips.push({ component: c.id, change: sign > 0 ? `+${delta}` : `-${delta}`, newLeader: ranked[0].id });
     }

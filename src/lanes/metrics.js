@@ -43,7 +43,7 @@ function scaleScore(value, m) {
 }
 
 /** Compute one item-level metric for one record. Returns { value, score } or null when not applicable. */
-function itemMetric(m, record, item) {
+function itemMetric(m, record, item, cfg) {
   if (m.type === 'schema_valid') return { value: record.ok ? 1 : 0, score: record.ok ? 1 : 0 };
   if (!record.ok) return { value: null, score: 0 }; // failures score 0, never dropped
   const out = record.output;
@@ -70,7 +70,16 @@ function itemMetric(m, record, item) {
       if (!Number.isFinite(ref)) return null;
       if (!Number.isFinite(got)) return { value: null, score: 0 };
       const err = Math.abs(got - ref);
-      return { value: err, score: scaleScore(err, { scale: m.scale || [0, Math.max(1, Math.abs(ref))], direction: 'lower' }) };
+      const r = rangeFor(item, m, cfg);
+      const span = r ? [0, r[1] - r[0]] : [0, Math.max(1, Math.abs(ref))];
+      return { value: err, score: scaleScore(err, { scale: span, direction: 'lower' }) };
+    }
+    case 'bias': {
+      // signed difference (output - reference); diagnostic only, never enters the ranking
+      const ref = Number(getAll(item.reference, m.reference)[0]);
+      const got = Number(vals[0]);
+      if (!Number.isFinite(ref) || !Number.isFinite(got)) return null;
+      return { value: got - ref, score: null };
     }
     case 'within_tolerance': {
       const ref = Number(getAll(item.reference, m.reference)[0]);
@@ -116,22 +125,67 @@ function itemMetric(m, record, item) {
   }
 }
 
-/** Candidate-level metric: quadratic weighted kappa between output and reference across items. */
-function candidateMetric(m, records, itemsById) {
-  if (m.type !== 'qwk') return null;
-  const a = []; const b = [];
-  for (const r of records) {
-    const ref = Number(getAll(itemsById[r.itemId].reference, m.reference)[0]);
-    if (!Number.isFinite(ref)) continue;
-    const got = r.ok ? Number(getAll(r.output, m.path)[0]) : NaN;
-    a.push(Number.isFinite(got) ? Math.round(got) : (m.scale ? m.scale[0] : 0)); // failures count as the minimum score
-    b.push(Math.round(ref));
-  }
-  const k = cohenKappa(a, b, { min: m.scale?.[0], max: m.scale?.[1], weights: 'quadratic' });
-  return { value: k, score: Number.isFinite(k) ? clamp01(k) : 0 };
+/** Value of a grouping key for an item: strata first, then reference, then source/id. */
+function groupOf(item, key) {
+  if (!key) return 'all';
+  if (key === 'source') return item.source;
+  if (key === 'id') return item.id;
+  const v = item.strata?.[key] ?? item.reference?.[key];
+  return v === undefined ? '(none)' : String(v);
 }
 
-const OBJECTIVE = new Set(['schema_valid', 'count', 'field_match', 'numeric_error', 'within_tolerance', 'qwk']);
+/** Per-item score range: from output.item_range ({min_field, max_field}) in the item's reference, else the metric scale. */
+function rangeFor(item, m, cfg) {
+  const ir = cfg?.output?.item_range;
+  if (ir && item?.reference) {
+    const lo = Number(item.reference[ir.min_field ?? 'min']);
+    const hi = Number(item.reference[ir.max_field ?? 'max']);
+    if (Number.isFinite(lo) && Number.isFinite(hi)) return [lo, hi];
+  }
+  return m.scale || null;
+}
+
+function qwkOn(recs, m, itemsById, cfg) {
+  const a = []; const b = []; let lo = Infinity; let hi = -Infinity;
+  for (const r of recs) {
+    const item = itemsById[r.itemId];
+    const ref = Number(getAll(item.reference, m.reference)[0]);
+    if (!Number.isFinite(ref)) continue;
+    const range = rangeFor(item, m, cfg);
+    if (range) { lo = Math.min(lo, range[0]); hi = Math.max(hi, range[1]); }
+    const got = r.ok ? Number(getAll(r.output, m.path)[0]) : NaN;
+    a.push(Number.isFinite(got) ? Math.round(got) : (range ? range[0] : 0)); // failures count as the minimum score
+    b.push(Math.round(ref));
+  }
+  const k = cohenKappa(a, b, { min: Number.isFinite(lo) ? lo : undefined, max: Number.isFinite(hi) ? hi : undefined, weights: 'quadratic' });
+  return { kappa: k, n: a.length };
+}
+
+/**
+ * Candidate-level metric: quadratic weighted kappa between output and reference.
+ * With group_by (e.g. "question"), kappa is computed separately per group, each on its
+ * own score range, and the plain mean across groups is reported (as in ASAP-SAS studies).
+ */
+function candidateMetric(m, records, itemsById, cfg) {
+  if (m.type !== 'qwk') return null;
+  if (!m.group_by) {
+    const { kappa } = qwkOn(records, m, itemsById, cfg);
+    return { value: kappa, score: Number.isFinite(kappa) ? clamp01(kappa) : 0 };
+  }
+  const groups = new Map();
+  for (const r of records) {
+    const g = groupOf(itemsById[r.itemId], m.group_by);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(r);
+  }
+  const per = {};
+  for (const [g, recs] of groups) { const res = qwkOn(recs, m, itemsById, cfg); per[g] = { kappa: res.kappa, n: res.n }; }
+  const vals = Object.values(per).map((x) => x.kappa).filter(Number.isFinite);
+  const meanK = vals.length ? vals.reduce((s, x) => s + x, 0) / vals.length : NaN;
+  return { value: meanK, score: Number.isFinite(meanK) ? clamp01(meanK) : 0, groups: per };
+}
+
+const OBJECTIVE = new Set(['schema_valid', 'count', 'field_match', 'numeric_error', 'within_tolerance', 'qwk', 'bias']);
 const isObjective = (m) => (m.objective !== undefined ? m.objective : OBJECTIVE.has(m.type));
 const isCandidateLevel = (m) => m.type === 'qwk';
 
@@ -141,11 +195,11 @@ function computeMetrics(cfg, records, itemsById) {
     rows[r.recordId] = {};
     for (const m of cfg.metrics) {
       if (isCandidateLevel(m)) continue;
-      const res = itemMetric(m, r, itemsById[r.itemId]);
+      const res = itemMetric(m, r, itemsById[r.itemId], cfg);
       if (res) rows[r.recordId][m.id] = res;
     }
   }
   return rows;
 }
 
-module.exports = { computeMetrics, itemMetric, candidateMetric, getAll, isObjective, isCandidateLevel, jaccard };
+module.exports = { computeMetrics, itemMetric, candidateMetric, getAll, isObjective, isCandidateLevel, jaccard, groupOf, rangeFor };

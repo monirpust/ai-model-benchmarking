@@ -70,8 +70,14 @@ function fillSchema(schema, ctx, propName = '', depth = 0) {
     return Array.from({ length: n }, () => fillSchema(schema.items, ctx, propName, depth + 1));
   }
   if (t === 'number' || t === 'integer') {
-    const min = schema.minimum ?? 0; const max = schema.maximum ?? 10;
-    const target = Number(getPath(ref, propName) ?? ref[propName]);
+    let min = schema.minimum ?? 0; let max = schema.maximum ?? 10;
+    const ir = ctx.cfg?.output?.item_range;
+    if (ir && ir.path === propName && Number.isFinite(Number(ref[ir.min_field ?? 'min'])) && Number.isFinite(Number(ref[ir.max_field ?? 'max']))) {
+      min = Number(ref[ir.min_field ?? 'min']); max = Number(ref[ir.max_field ?? 'max']);
+    }
+    // the reference value for this output field: same name, or the reference a metric compares this field with
+    const viaMetric = (ctx.cfg?.metrics || []).find((m) => m.path === propName && m.reference);
+    const target = Number(getPath(ref, propName) ?? ref[propName] ?? (viaMetric ? ref[viaMetric.reference] : undefined));
     let v = Number.isFinite(target) ? target + (rand() * 2 - 1) * (1 - skill) * (max - min) * 0.6 : min + rand() * (max - min);
     v = Math.max(min, Math.min(max, v));
     return t === 'integer' ? Math.round(v) : Math.round(v * 10) / 10;
@@ -97,7 +103,7 @@ function mockCandidateOutput({ item, cfg, choice, repeat, attempt = 0 }) {
   const rand = rng(`${item.id}|${JSON.stringify(choice)}|${repeat}|${attempt}`);
   const quality = Math.max(0, Math.min(1, skill + (rand() - 0.5) * 0.25));
   if (rand() < (1 - skill) * 0.12) return { text: 'Sure! Here are the results: {broken json', quality: 0 };
-  const value = fillSchema(cfg.output.schema, { item, skill: quality, rand });
+  const value = fillSchema(cfg.output.schema, { item, skill: quality, rand, cfg });
   return { text: JSON.stringify(value), quality };
 }
 

@@ -6,7 +6,7 @@ const yaml = require('js-yaml');
 const { sha256 } = require('../util/core');
 
 const INPUT_TYPES = ['text', 'image', 'audio'];
-const METRIC_TYPES = ['schema_valid', 'count', 'field_match', 'numeric_error', 'within_tolerance', 'grounding', 'distinct_ratio', 'length', 'regex', 'enum_coverage', 'qwk'];
+const METRIC_TYPES = ['schema_valid', 'count', 'field_match', 'numeric_error', 'within_tolerance', 'grounding', 'distinct_ratio', 'length', 'regex', 'enum_coverage', 'qwk', 'bias'];
 
 const DEFAULTS = {
   run: { repeats: 1, seed: 42, max_concurrency: 4, retry_invalid: 1, max_items: null },
@@ -97,7 +97,7 @@ function validateConfig(cfg) {
     if (m.type === 'length' && !m.scale && !m.range) {
       warnings.push(`metric "${m.id}" (length) has neither scale nor range; it will be reported but not enter the ranking`);
     }
-    if (m.type === 'numeric_error' && !m.scale) warnings.push(`metric "${m.id}" has no scale; the reference value is used as the error ceiling`);
+    if (m.type === 'numeric_error' && !m.scale && !(cfg.output && cfg.output.item_range)) warnings.push(`metric "${m.id}" has no scale; the reference value is used as the error ceiling`);
   }
 
   const crit = cfg.rubric.criteria || [];
@@ -106,6 +106,17 @@ function validateConfig(cfg) {
     need(Array.isArray(c.scale) && c.scale.length === 2, `criterion "${c.id}" needs scale: [min, max]`);
     if (!c.anchors || Object.keys(c.anchors).length < 2) warnings.push(`criterion "${c.id}" has fewer than 2 anchors; raters and judges will disagree more`);
   }
+
+  for (const [i, p] of (cfg.space.pinned || []).entries()) {
+    for (const [f, v] of Object.entries(p || {})) {
+      const lv = levelsOf(factors[f]);
+      if (!lv) { errors.push(`space.pinned[${i}]: "${f}" is not a factor`); continue; }
+      const ids = lv.map((l) => String(l && typeof l === 'object' ? l.id : l));
+      need(ids.includes(String(v)), `space.pinned[${i}].${f}: "${v}" is not a level of ${f} (${ids.join(', ')})`);
+    }
+  }
+  if (cfg.output && cfg.output.item_range) need(cfg.output.item_range.path, 'output.item_range.path is required (the output field to range-check)');
+  for (const m of cfg.metrics) if (m.group_by !== undefined) need(m.type === 'qwk', `metric "${m.id}": group_by is only supported for qwk`);
 
   const weights = cfg.aggregation.weights || {};
   const ids = new Set([...cfg.metrics.map((m) => m.id), ...crit.map((c) => c.id)]);

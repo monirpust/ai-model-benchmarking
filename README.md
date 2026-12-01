@@ -17,7 +17,24 @@ GenBench runs a complete, reproducible benchmark of AI models from **one YAML fi
 | 6 Aggregation | Fixed-scale normalisation, spec weights, cluster-bootstrap CIs, Holm-corrected tests, ties, weight sensitivity, cost |
 | 7 Results | Leaderboard, strata breakdowns, error analysis, verdict, reproducibility package |
 
-It ships with two research use cases: **question generation** from course content and **AI grading** of short answers.
+It ships with research use cases: **question generation** from course content, **AI grading** of short answers, and an **ASAP-SAS replication** of Jiang & Bosch (2024).
+
+## No-code use (new in 1.1)
+
+You do not need to write YAML.
+
+1. Open the web app and choose **New benchmark**. The **benchmark builder** walks you through 8 steps:
+   basics → test data → expected answer → options to compare → automatic checks → quality criteria →
+   judges and reviewers → scoring and launch.
+2. In **Test data**, upload a spreadsheet saved as CSV (or a TSV/JSONL file) and tell GenBench what each
+   column is: an input, the expected answer, a group to break results down by, the item ID, or its source.
+   Images and audio files can be attached; a cell containing a file name uses that file.
+3. In **Quality criteria**, write what each score level looks like. The AI judge and human reviewers use
+   the same text.
+4. Press **Launch**. When the run finishes, open the **report document**: a printable report with charts and
+   plain-language explanations of who won, by how much, and whether the scores can be trusted.
+
+Experts can still open the **Advanced YAML editor**, open or download settings files, or use the CLI.
 
 ## Quick start
 
@@ -36,6 +53,7 @@ node bin/genbench.js validate  examples/question-generation/config.yaml
 node bin/genbench.js space     examples/question-generation/config.yaml   # 1,555,200 combinations
 node bin/genbench.js prefilter examples/question-generation/config.yaml --target 10
 node bin/genbench.js run       examples/ai-grading/config.yaml --simulate-humans
+node bin/genbench.js report    <runId> --html report.html               # plain-language report document
 npm test
 ```
 
@@ -105,7 +123,10 @@ src/pipeline/calibration.js  Layer 5
 src/pipeline/aggregation.js  Layer 6
 src/pipeline/runner.js   orchestration, report (Layer 7), repro package
 src/providers/           OpenAI, Anthropic, Gemini, OpenAI-compatible, mock
-examples/                question-generation, ai-grading
+examples/                question-generation, ai-grading, asap-sas
+scripts/import_asap.js   adapter: ASAP-SAS dataset to GenBench items
+src/report/document.js   plain-language report document with charts
+public/builder.js        no-code benchmark builder
 docs/                    design document, code flow, config reference
 ```
 

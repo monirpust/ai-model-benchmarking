@@ -51,7 +51,8 @@ function calibrate(cfg, { records, metrics, judgements, humanStatus }) {
   // metric-human: does each metric track the mean normalised human score?
   const goldMean = (s) => mean(criteria.filter((c) => Number.isFinite(s.final?.[c.id])).map((c) => (s.final[c.id] - c.scale[0]) / (c.scale[1] - c.scale[0])));
   for (const m of cfg.metrics) {
-    if (m.type === 'qwk') { out.metricStatus[m.id] = { included: true, reason: 'objective agreement with reference key' }; continue; }
+    if (m.type === 'qwk') { out.metricStatus[m.id] = { included: true, reason: m.group_by ? `objective agreement with reference key, computed per ${m.group_by} and averaged` : 'objective agreement with reference key' }; continue; }
+    if (m.type === 'bias') { out.metricStatus[m.id] = { included: false, diagnostic: true, reason: 'diagnostic only: shows whether the model scores too high (+) or too low (-) on average' }; continue; }
     const x = []; const y = [];
     for (const s of complete) { const v = metrics[s.recordId]?.[m.id]?.score; const gm = goldMean(s); if (Number.isFinite(v) && Number.isFinite(gm)) { x.push(v); y.push(gm); } }
     const rho = spearman(x, y);

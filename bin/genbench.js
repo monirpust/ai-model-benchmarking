@@ -18,7 +18,7 @@ Usage:
   genbench run       <config.yaml> [--target N] [--simulate-humans]
                                                    Run the full pipeline; --simulate-humans adds DEMO ratings
   genbench recompute <runId>                       Recompute calibration/aggregation after human ratings
-  genbench report    <runId>                       Print the leaderboard of a run
+  genbench report    <runId> [--html out.html]     Print the leaderboard, or write the plain-language report document
   genbench runs                                    List runs
   genbench serve     [--port 3000]                 Start the web application
 `;
@@ -54,7 +54,11 @@ async function main() {
   if (cmd === 'serve') { process.env.PORT = arg('port', process.env.PORT || 3000); require('../server/server'); return; }
   if (cmd === 'runs') { for (const r of store.listRuns()) console.log(`${r.runId}  ${r.state.padEnd(16)} ${r.name}`); return; }
   if (cmd === 'recompute') { printLeaderboard(runner.recompute(target)); return; }
-  if (cmd === 'report') { printLeaderboard(store.read(target, 'report.json')); return; }
+  if (cmd === 'report') {
+    const out = arg('html');
+    if (out) { require('fs').writeFileSync(out, runner.reportDocument(target)); console.log(`Report document written to ${out}`); return; }
+    printLeaderboard(store.read(target, 'report.json')); return;
+  }
   if (!target) { console.error('Missing config path.\n'); console.log(HELP); process.exit(1); }
   const cfg = loadConfigFile(target);
   const v = validateConfig(cfg);

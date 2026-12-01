@@ -16,3 +16,4 @@ jobs:
       - run: npm test
       - run: node bin/genbench.js validate examples/question-generation/config.yaml
       - run: node bin/genbench.js validate examples/ai-grading/config.yaml
+      - run: node bin/genbench.js validate examples/asap-sas/config.yaml

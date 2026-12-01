@@ -30,7 +30,16 @@ function exampleDir(name) {
 
 /** Build a config from the request: YAML/JSON text, optional example folder (for relative paths), optional inline JSONL dataset. */
 function configFromBody(body) {
-  const raw = parseConfigText(body.configText || '', body.format === 'json' ? 'c.json' : 'c.yaml');
+  // The no-code builder sends the config as a JSON object; the YAML editor sends text.
+  const raw = body.config && typeof body.config === 'object'
+    ? JSON.parse(JSON.stringify(body.config))
+    : parseConfigText(body.configText || '', body.format === 'json' ? 'c.json' : 'c.yaml');
+  if (!raw || typeof raw !== 'object') throw new Error('Config is empty');
+  if (Array.isArray(body.items)) {
+    raw.inputs = raw.inputs || {};
+    raw.inputs.items = body.items;
+    delete raw.inputs.dataset;
+  }
   if (body.datasetText) {
     raw.inputs = raw.inputs || {};
     raw.inputs.items = String(body.datasetText).split(/\r?\n/).filter((l) => l.trim()).map((l, i) => {
@@ -50,6 +59,22 @@ app.get('/api/examples', wrap((req, res) => {
     return { name: d, title: cfg.benchmark?.name || d, decision: cfg.benchmark?.decision || '', configText: text };
   });
   res.json(list);
+}));
+
+// Builder helpers: YAML text <-> config object, and a preview of an example's dataset.
+app.post('/api/config/parse', wrap((req, res) => res.json({ config: parseConfigText(req.body.configText || '', 'c.yaml') || {} })));
+app.post('/api/config/yaml', wrap((req, res) => {
+  const cfg = JSON.parse(JSON.stringify(req.body.config || {}));
+  if (cfg.inputs && Array.isArray(cfg.inputs.items)) cfg.inputs.items = `<${cfg.inputs.items.length} items supplied from the builder>`;
+  res.json({ yaml: require('js-yaml').dump(cfg, { lineWidth: 110, noRefs: true }) });
+}));
+app.get('/api/examples/:name/items', wrap((req, res) => {
+  const dir = exampleDir(req.params.name);
+  const cfg = normalizeConfig(parseConfigText(fs.readFileSync(path.join(dir, 'config.yaml'), 'utf8')), dir);
+  const { loadDataset } = require('../src/data/dataset');
+  const ds = loadDataset(cfg);
+  const strip = (it) => ({ ...it, media: it.media.map((m) => ({ field: m.field, type: m.type, ref: m.ref })) });
+  res.json({ count: ds.items.length, preview: ds.items.slice(0, 5).map(strip), strata: [...new Set(ds.items.flatMap((i) => Object.keys(i.strata || {})))], referenceKeys: [...new Set(ds.items.flatMap((i) => Object.keys(i.reference || {})))] });
 }));
 
 app.post('/api/config/validate', wrap((req, res) => {
@@ -94,6 +119,12 @@ app.post('/api/runs/:id/stop', wrap((req, res) => res.json({ stopped: runner.sto
 app.delete('/api/runs/:id', wrap((req, res) => { store.deleteRun(req.params.id); res.json({ deleted: true }); }));
 
 app.post('/api/runs/:id/recompute', wrap((req, res) => res.json(runner.recompute(req.params.id))));
+
+app.get('/api/runs/:id/document', wrap((req, res) => {
+  const html = runner.reportDocument(req.params.id);
+  if (req.query.download === '1') res.setHeader('content-disposition', `attachment; filename="${req.params.id}-report.html"`);
+  res.type('html').send(html);
+}));
 
 app.get('/api/runs/:id/package', wrap((req, res) => {
   res.setHeader('content-disposition', `attachment; filename="${req.params.id}-repro.json"`);

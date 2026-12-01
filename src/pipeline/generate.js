@@ -46,6 +46,18 @@ function blindCodes(candidates, seed) {
   return { key, codes };
 }
 
+/** Per-item range check (e.g. a 0-2 question must not receive 3). Configured with output.item_range. */
+function checkItemRange(cfg, item, output) {
+  const ir = cfg.output.item_range;
+  if (!ir || !ir.path) return null;
+  const lo = Number(item.reference?.[ir.min_field ?? 'min']);
+  const hi = Number(item.reference?.[ir.max_field ?? 'max']);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  const v = Number(String(ir.path).split('.').reduce((o, k) => (o == null ? undefined : o[k]), output));
+  if (!Number.isFinite(v)) return null; // schema already decides whether the field is required
+  return v < lo || v > hi ? `${ir.path}=${v} outside this item's range ${lo}-${hi}` : null;
+}
+
 async function runGeneration(cfg, { candidates, items, onProgress = () => {}, shouldStop = () => false }) {
   const { key, codes } = blindCodes(candidates, cfg.run.seed);
   const jobs = [];
@@ -72,6 +84,8 @@ async function runGeneration(cfg, { candidates, items, onProgress = () => {}, sh
         if (!parsed.ok) { last = { ok: false, error: `unparseable output: ${parsed.error}`, raw: reply.text }; continue; }
         const errs = validate(cfg.output.schema, parsed.value);
         if (errs.length) { last = { ok: false, error: `schema: ${errs.slice(0, 3).join('; ')}`, raw: reply.text, output: parsed.value }; continue; }
+        const rangeErr = checkItemRange(cfg, it, parsed.value);
+        if (rangeErr) { last = { ok: false, error: `range: ${rangeErr}`, raw: reply.text, output: parsed.value }; continue; }
         last = { ok: true, output: parsed.value, raw: reply.text };
         break;
       } catch (e) {
@@ -92,4 +106,4 @@ async function runGeneration(cfg, { candidates, items, onProgress = () => {}, sh
   return { records: records.filter(Boolean), key, codes, mockQuality };
 }
 
-module.exports = { runGeneration, buildRequest, blindCodes, levelValue };
+module.exports = { runGeneration, buildRequest, blindCodes, levelValue, checkItemRange };

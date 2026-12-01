@@ -80,3 +80,20 @@ details summary { cursor: pointer; color: var(--accent); }
 .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .kpi div { background: var(--bg); border-radius: 8px; padding: 10px 12px; }
 .kpi b { display: block; font-size: 20px; }
+
+/* builder */
+.fld { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.fld > span { font-weight: 600; font-size: 14px; }
+.fld small { color: var(--muted); font-size: 12.5px; }
+.fld input, .fld textarea, .fld select { width: 100%; }
+.chk { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; font-size: 14px; }
+.ed input:not([type=checkbox]), .ed select { width: 100%; }
+.ed td { padding: 4px 6px; }
+.card-ed { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--panel); }
+.card-ed textarea { width: 100%; font: 13px/1.5 var(--mono); }
+.chips { gap: 6px; font-size: 12.5px; color: var(--muted); margin: 6px 0; }
+.chip { font: 12px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: none; }
+input.num { width: 80px !important; } input.num2 { width: 150px !important; }
+td.nest { background: var(--bg); padding: 10px !important; }
+td.c, th.c { text-align: center; }
+label.btn { cursor: pointer; }

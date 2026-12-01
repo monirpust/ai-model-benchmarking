@@ -36,7 +36,7 @@ async function viewRuns() {
   $app.innerHTML = `
     <h1>Benchmark runs</h1>
     <p class="sub">Each run executes one configuration file through all eight layers: spec, inputs, candidates, outputs, three scoring lanes, calibration, aggregation and results.</p>
-    <div class="row" style="margin-bottom:16px"><a class="btn primary" href="#/new">New benchmark</a><a class="btn" href="#/docs">How it works</a></div>
+    <div class="row" style="margin-bottom:16px"><a class="btn primary" href="#/new">Build a benchmark</a><a class="btn" href="#/docs">How it works</a></div>
     <div class="panel">${runs.length ? `
       <table><thead><tr><th>Run</th><th>Benchmark</th><th>State</th><th>Phase</th><th>Created</th><th></th></tr></thead><tbody>
       ${runs.map((r) => `<tr>
@@ -57,8 +57,8 @@ async function viewNew() {
   const examples = await api('/api/examples');
   if (!builder.configText && examples.length) { builder.example = examples[0].name; builder.configText = examples[0].configText; }
   $app.innerHTML = `
-    <h1>New benchmark</h1>
-    <p class="sub">One configuration file defines the inputs, the fixed output structure, the factor space, prompts, metrics, the rubric, judges and human evaluation.</p>
+    <div class="row" style="justify-content:space-between"><h1>Advanced YAML editor</h1><a class="btn" href="#/new">Back to the builder</a></div>
+    <p class="sub">For experts. One configuration file defines the inputs, the fixed output structure, the factor space, prompts, metrics, the rubric, judges and human evaluation.</p>
     <div class="panel">
       <h2>1 · Configuration</h2>
       <div class="row" style="margin-bottom:10px">
@@ -160,7 +160,7 @@ async function viewRun(id) {
     <div class="row" style="justify-content:space-between"><div><h1>${esc(status.name)} <span class="small">v${esc(status.version)}</span></h1>
       <p class="sub mono">${esc(status.runId)} · config ${esc((status.configHash || '').slice(0, 12))} · data ${esc((status.datasetHash || '').slice(0, 12))}</p></div>
       <div class="row">${running ? '<button id="stop" class="danger">Stop</button>' : ''}
-        ${report ? `<a class="btn" href="#/human/${esc(id)}">Human evaluation</a><button id="recompute">Recompute</button><a class="btn" href="/api/runs/${esc(id)}/package">Download repro package</a>` : ''}
+        ${report ? `<a class="btn primary" href="/api/runs/${esc(id)}/document" target="_blank" rel="noopener">Open report document</a><a class="btn" href="#/human/${esc(id)}">Human evaluation</a><button id="recompute">Recompute</button><a class="btn" href="/api/runs/${esc(id)}/package">Download repro package</a>` : ''}
         <button id="del" class="danger">Delete</button></div></div>
     <div class="panel"><div class="row" style="justify-content:space-between"><span><span class="pill ${stateKind(status.state)}">${esc(stateLabel(status.state))}</span> <b>${esc(status.phase)}</b></span>
       <span class="small">${status.progress ? `${status.progress.done}/${status.progress.total}` : ''}</span></div>
@@ -209,7 +209,7 @@ function renderReport(r, id, tab) {
       <td><span class="pill ${s.provisional ? 'warn' : s.source === 'judge' ? 'good' : ''}">${esc(s.source)}${s.provisional ? ' (provisional)' : ''}</span></td><td class="small">${esc(s.reason)}</td></tr>`).join('')}</tbody></table>
     <h3>Automatic metrics</h3>
     <table><thead><tr><th>Metric</th><th class="num">Spearman ρ vs humans</th><th>Status</th><th>Why</th></tr></thead><tbody>
-    ${Object.entries(cal.metricStatus).map(([k, s]) => `<tr><td><b>${esc(k)}</b></td><td class="num">${fmt(cal.metricHuman[k]?.spearman, 2)}</td><td><span class="pill ${s.included ? (s.provisional ? 'warn' : 'good') : 'bad'}">${s.included ? 'in ranking' : 'demoted'}</span></td><td class="small">${esc(s.reason)}</td></tr>`).join('')}</tbody></table>
+    ${Object.entries(cal.metricStatus).map(([k, s]) => `<tr><td><b>${esc(k)}</b></td><td class="num">${fmt(cal.metricHuman[k]?.spearman, 2)}</td><td><span class="pill ${s.diagnostic ? 'muted' : s.included ? (s.provisional ? 'warn' : 'good') : 'bad'}">${s.diagnostic ? 'information only' : s.included ? 'in ranking' : 'demoted'}</span></td><td class="small">${esc(s.reason)}</td></tr>`).join('')}</tbody></table>
     <h3>Judge bias checks</h3>
     <p class="small">Length: judge ρ=${fmt(cal.bias.lengthJudge, 2)} vs human ρ=${fmt(cal.bias.lengthHuman, 2)}.</p>
     ${Object.entries(cal.bias.subgroup || {}).map(([sk, g]) => `<p class="small">${esc(sk)}: ${Object.entries(g).map(([k, v]) => `${esc(k)} judge−human ${fmt(v.meanJudgeMinusHuman, 2)}`).join(' · ')}</p>`).join('')}`;
@@ -349,7 +349,8 @@ async function route() {
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${parts[0] || ''}` || (a.getAttribute('href') === '#/' && !parts.length)));
   try {
     if (!parts.length) await viewRuns();
-    else if (parts[0] === 'new') await viewNew();
+    else if (parts[0] === 'new') await viewBuilder();
+    else if (parts[0] === 'yaml') await viewNew();
     else if (parts[0] === 'run' && parts[1]) await viewRun(decodeURIComponent(parts[1]));
     else if (parts[0] === 'human' && parts[1]) await viewHuman(decodeURIComponent(parts[1]));
     else if (parts[0] === 'human') await viewHumanPick();

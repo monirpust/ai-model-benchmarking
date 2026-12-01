@@ -165,7 +165,8 @@ function buildReport(R, hs, calibration, agg) {
     benchmark: { id: R.cfg.benchmark.id, name: R.cfg.benchmark.name, version: R.cfg.benchmark.version || '1.0.0', decision: R.cfg.benchmark.decision, task: R.cfg.task.description },
     hashes: { config: R.status?.configHash, dataset: R.ds.hash },
     dataset: { testItems: R.ds.test.length, sources: R.ds.sources, balance: R.ds.balance, warnings: R.ds.warnings },
-    prefilter: { agent: R.prefilter.agent, originalSize: R.prefilter.originalSize, prunedSize: R.prefilter.prunedSize, reduction: R.prefilter.reduction, candidates: R.prefilter.candidates.length, rationale: R.prefilter.rationale, summary: R.prefilter.summary },
+    prefilter: { agent: R.prefilter.agent, originalSize: R.prefilter.originalSize, prunedSize: R.prefilter.prunedSize, reduction: R.prefilter.reduction, candidates: R.prefilter.candidates.length, pinned: R.prefilter.pinned || [], rationale: R.prefilter.rationale, summary: R.prefilter.summary },
+    genbenchVersion: require('../../package.json').version,
     human: {
       sampled: hs.length, completed: done, complete: hs.length > 0 && done === hs.length,
       juniorPending: hs.filter((s) => !s.juniorDone).length, seniorPending: hs.filter((s) => s.needsSenior && !s.seniorDone).length,
@@ -220,4 +221,12 @@ function reproPackage(runId) {
   };
 }
 
-module.exports = { startRun, stopRun, recompute, loadRun, simulateHumans, reproPackage, prepareConfig, path };
+/** Plain-language HTML report document with charts (Layer 7 for non-technical readers). */
+function reportDocument(runId) {
+  const { renderReportDocument } = require('../report/document');
+  const R = loadRun(runId);
+  const report = store.read(runId, 'report.json') || recompute(runId);
+  return renderReportDocument({ cfg: R.cfg, report, status: R.status });
+}
+
+module.exports = { reportDocument, startRun, stopRun, recompute, loadRun, simulateHumans, reproPackage, prepareConfig, path };

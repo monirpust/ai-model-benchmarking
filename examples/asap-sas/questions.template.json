@@ -1,0 +1,12 @@
+{
+  "1": { "question": "PASTE question 1 prompt here", "rubric": "PASTE the official scoring rubric for question 1", "min": 0, "max": 3 },
+  "2": { "question": "PASTE question 2 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 3 },
+  "3": { "question": "PASTE question 3 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 },
+  "4": { "question": "PASTE question 4 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 },
+  "5": { "question": "PASTE question 5 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 3 },
+  "6": { "question": "PASTE question 6 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 3 },
+  "7": { "question": "PASTE question 7 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 },
+  "8": { "question": "PASTE question 8 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 },
+  "9": { "question": "PASTE question 9 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 },
+  "10": { "question": "PASTE question 10 prompt here", "rubric": "PASTE rubric", "min": 0, "max": 2 }
+}

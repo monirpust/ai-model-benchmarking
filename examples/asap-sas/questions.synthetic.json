@@ -1,0 +1,14 @@
+{
+  "1": {
+    "question": "Explain how water moves into or out of a plant cell placed in salt water. (SYNTHETIC demo question)",
+    "rubric": "3 points: names osmosis, selectively permeable membrane, and direction toward higher solute concentration. 2 points: two of these. 1 point: one of these. 0 points: none.",
+    "min": 0,
+    "max": 3
+  },
+  "2": {
+    "question": "Why do scientists use a control group and repeated trials? (SYNTHETIC demo question)",
+    "rubric": "2 points: explains comparison with a control AND reliability from repeated trials. 1 point: one of these. 0 points: neither.",
+    "min": 0,
+    "max": 2
+  }
+}
